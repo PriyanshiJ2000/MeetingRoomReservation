@@ -1,16 +1,17 @@
 package domain
 
 import (
-	"errors"
 	"time"
 )
 
 type Room struct {
-	ID       string
-	Name     string
-	Capacity int
-	Location string
-	Status   RoomStatus
+	ID        string
+	Name      string
+	Capacity  int
+	Location  string
+	Floor     int
+	Amenities []string // projector, whiteboard, video conferencing, etc.
+	Status    RoomStatus
 }
 
 type RoomStatus string
@@ -22,23 +23,36 @@ const (
 	RoomStatusMaintenance RoomStatus = "maintenance"
 )
 
-func (s RoomStatus) Validate() error {
+func (s RoomStatus) Validate() bool {
 	switch s {
 	case RoomStatusAvailable, RoomStatusReserved, RoomStatusOccupied, RoomStatusMaintenance:
-		return nil
+		return true
 	default:
-		return errors.New("invalid room status")
+		return false
 	}
 }
 
 type MeetingSlot struct {
-	ID        string
-	RoomID    string
-	StartDate time.Time
-	EndDate   time.Time
-	CreatedAt time.Time
-	UpdatedAt time.Time
-	Status    MeetingSlotStatus
+	ID             string
+	Title          string // Meeting title
+	Description    string // Meeting description
+	RoomID         string
+	OrganizerEmail string    // Who created/owns this meeting
+	StartTime      time.Time // Renamed from StartDate for clarity
+	EndTime        time.Time // Renamed from EndDate for clarity
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	Status         MeetingSlotStatus
+}
+
+// IsOverlapping checks if this meeting slot overlaps with the given time range
+func (m *MeetingSlot) IsOverlapping(start, end time.Time) bool {
+	return m.StartTime.Before(end) && m.EndTime.After(start)
+}
+
+// IsCancelled checks if the meeting is cancelled
+func (m *MeetingSlot) IsCancelled() bool {
+	return m.Status == MeetingSlotStatusCancelled
 }
 
 type Guest struct {
@@ -50,6 +64,7 @@ type Guest struct {
 type GuestMeetingSlot struct {
 	GuestEmail    string // guest identifier
 	MeetingSlotID string
+	Status        GuestResponseStatus // accepted, declined, tentative
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 }
@@ -60,4 +75,22 @@ const (
 	MeetingSlotStatusPending   MeetingSlotStatus = "pending"
 	MeetingSlotStatusConfirmed MeetingSlotStatus = "confirmed"
 	MeetingSlotStatusCancelled MeetingSlotStatus = "cancelled"
+)
+
+func (s MeetingSlotStatus) Validate() bool {
+	switch s {
+	case MeetingSlotStatusPending, MeetingSlotStatusConfirmed, MeetingSlotStatusCancelled:
+		return true
+	default:
+		return false
+	}
+}
+
+type GuestResponseStatus string
+
+const (
+	GuestResponsePending   GuestResponseStatus = "pending"
+	GuestResponseAccepted  GuestResponseStatus = "accepted"
+	GuestResponseDeclined  GuestResponseStatus = "declined"
+	GuestResponseTentative GuestResponseStatus = "tentative"
 )

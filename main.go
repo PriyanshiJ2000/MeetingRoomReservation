@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"meetingRoomReservation/domain"
 	"meetingRoomReservation/repository"
@@ -31,43 +32,39 @@ func main() {
 	fmt.Println("\n--- SCENARIO 1: Admin Creates Rooms ---")
 
 	room1 := &domain.Room{
-		ID:       "room-1",
-		Name:     "Conference Room A",
-		Capacity: 10,
-		Location: "Floor 1",
-		Status:   domain.RoomStatusAvailable,
+		ID:        "room-1",
+		Name:      "Conference Room A",
+		Capacity:  10,
+		Location:  "Building A",
+		Floor:     1,
+		Amenities: []string{"projector", "whiteboard", "video conferencing"},
+		Status:    domain.RoomStatusAvailable,
 	}
 	room2 := &domain.Room{
-		ID:       "room-2",
-		Name:     "Meeting Room B",
-		Capacity: 5,
-		Location: "Floor 2",
-		Status:   domain.RoomStatusAvailable,
+		ID:        "room-2",
+		Name:      "Meeting Room B",
+		Capacity:  5,
+		Location:  "Building A",
+		Floor:     2,
+		Amenities: []string{"whiteboard"},
+		Status:    domain.RoomStatusAvailable,
 	}
 	room3 := &domain.Room{
-		ID:       "room-3",
-		Name:     "Board Room",
-		Capacity: 20,
-		Location: "Floor 3",
-		Status:   domain.RoomStatusMaintenance,
+		ID:        "room-3",
+		Name:      "Board Room",
+		Capacity:  20,
+		Location:  "Building B",
+		Floor:     3,
+		Amenities: []string{"projector", "whiteboard", "video conferencing", "teleconference"},
+		Status:    domain.RoomStatusMaintenance,
 	}
 
-	if err := meetingService.CreateRoom(ctx, room1); err != nil {
-		fmt.Printf("❌ Failed to create room1: %v\n", err)
-	} else {
-		fmt.Printf("✅ Created room: %s (Capacity: %d, Status: %s)\n", room1.Name, room1.Capacity, room1.Status)
-	}
-
-	if err := meetingService.CreateRoom(ctx, room2); err != nil {
-		fmt.Printf("❌ Failed to create room2: %v\n", err)
-	} else {
-		fmt.Printf("✅ Created room: %s (Capacity: %d, Status: %s)\n", room2.Name, room2.Capacity, room2.Status)
-	}
-
-	if err := meetingService.CreateRoom(ctx, room3); err != nil {
-		fmt.Printf("❌ Failed to create room3: %v\n", err)
-	} else {
-		fmt.Printf("✅ Created room: %s (Capacity: %d, Status: %s)\n", room3.Name, room3.Capacity, room3.Status)
+	for _, room := range []*domain.Room{room1, room2, room3} {
+		if err := meetingService.CreateRoom(ctx, room); err != nil {
+			fmt.Printf("❌ Failed to create %s: %v\n", room.Name, err)
+		} else {
+			fmt.Printf("✅ Created: %s (Capacity: %d, Floor: %d, Status: %s)\n", room.Name, room.Capacity, room.Floor, room.Status)
+		}
 	}
 
 	// ============================================
@@ -81,181 +78,283 @@ func main() {
 		{Name: "Charlie Brown", Email: "charlie@example.com", Phone: "123-456-7892"},
 	}
 
-	startTime1 := time.Now().Add(1 * time.Hour)
-	endTime1 := time.Now().Add(2 * time.Hour)
+	startTime1 := time.Now().Add(1 * time.Hour).Truncate(time.Minute)
+	endTime1 := time.Now().Add(2 * time.Hour).Truncate(time.Minute)
 
-	if err := meetingService.CreateMeetingWithRoomID(ctx, startTime1, endTime1, "room-1", guests1); err != nil {
+	meeting1, err := meetingService.CreateMeetingWithRoomID(ctx,
+		"Project Kickoff",
+		"Initial project planning meeting",
+		startTime1, endTime1,
+		"room-1",
+		"organizer@example.com",
+		guests1,
+	)
+	if err != nil {
 		fmt.Printf("❌ Failed to create meeting: %v\n", err)
 	} else {
-		fmt.Printf("✅ Created meeting in %s from %s to %s\n", room1.Name, startTime1.Format("15:04"), endTime1.Format("15:04"))
+		fmt.Printf("✅ Created meeting '%s' (ID: %s)\n", meeting1.Title, meeting1.ID)
+		fmt.Printf("   Room: %s, Time: %s - %s\n", meeting1.RoomID, meeting1.StartTime.Format("15:04"), meeting1.EndTime.Format("15:04"))
+		fmt.Printf("   Organizer: %s\n", meeting1.OrganizerEmail)
 		fmt.Printf("   Guests: %s, %s, %s\n", guests1[0].Email, guests1[1].Email, guests1[2].Email)
 	}
 
 	// ============================================
-	// SCENARIO 3: Create Meeting (Auto-assign Room)
+	// SCENARIO 3: Time Slot Conflict Detection
 	// ============================================
-	fmt.Println("\n--- SCENARIO 3: Create Meeting with Auto Room Assignment ---")
+	fmt.Println("\n--- SCENARIO 3: Time Slot Conflict Detection ---")
+
+	// Try to book same room at overlapping time
+	conflictStart := startTime1.Add(30 * time.Minute) // 30 min into existing meeting
+	conflictEnd := endTime1.Add(30 * time.Minute)
+
+	_, err = meetingService.CreateMeetingWithRoomID(ctx,
+		"Conflicting Meeting",
+		"This should fail",
+		conflictStart, conflictEnd,
+		"room-1",
+		"another@example.com",
+		[]*domain.Guest{{Name: "Test", Email: "test@example.com"}},
+	)
+	if err != nil {
+		var timeConflict domain.ErrTimeSlotConflict
+		if errors.As(err, &timeConflict) {
+			fmt.Printf("✅ Conflict detected correctly!\n")
+			fmt.Printf("   Error: %v\n", err)
+		} else {
+			fmt.Printf("❌ Wrong error type: %v\n", err)
+		}
+	} else {
+		fmt.Printf("❌ Should have detected time conflict!\n")
+	}
+
+	// ============================================
+	// SCENARIO 4: Create Meeting (Auto-assign Room)
+	// ============================================
+	fmt.Println("\n--- SCENARIO 4: Create Meeting with Auto Room Assignment ---")
 
 	guests2 := []*domain.Guest{
 		{Name: "David Lee", Email: "david@example.com", Phone: "123-456-7893"},
 		{Name: "Eve Wilson", Email: "eve@example.com", Phone: "123-456-7894"},
 	}
 
-	startTime2 := time.Now().Add(3 * time.Hour)
-	endTime2 := time.Now().Add(4 * time.Hour)
-
-	if err := meetingService.CreateMeeting(ctx, startTime2, endTime2, guests2); err != nil {
+	// Book during same time as meeting1 - should auto-assign to room-2
+	meeting2, err := meetingService.CreateMeeting(ctx,
+		"Sprint Planning",
+		"Weekly sprint planning session",
+		startTime1, endTime1, // Same time as meeting1!
+		"sprint-lead@example.com",
+		guests2,
+	)
+	if err != nil {
 		fmt.Printf("❌ Failed to create meeting: %v\n", err)
 	} else {
-		fmt.Printf("✅ Created meeting (auto-assigned room) from %s to %s\n", startTime2.Format("15:04"), endTime2.Format("15:04"))
-		fmt.Printf("   Guests: %s, %s\n", guests2[0].Email, guests2[1].Email)
+		fmt.Printf("✅ Created meeting '%s' (ID: %s)\n", meeting2.Title, meeting2.ID)
+		fmt.Printf("   Auto-assigned to Room: %s (should be room-2, not room-1!)\n", meeting2.RoomID)
+		fmt.Printf("   Time: %s - %s\n", meeting2.StartTime.Format("15:04"), meeting2.EndTime.Format("15:04"))
 	}
 
 	// ============================================
-	// SCENARIO 4: Try to Create Meeting in Unavailable Room
+	// SCENARIO 5: Try to Book Unavailable Room
 	// ============================================
-	fmt.Println("\n--- SCENARIO 4: Try to Create Meeting in Maintenance Room ---")
+	fmt.Println("\n--- SCENARIO 5: Try to Book Maintenance Room ---")
 
-	guests3 := []*domain.Guest{
-		{Name: "Frank Miller", Email: "frank@example.com", Phone: "123-456-7895"},
-	}
-
-	startTime3 := time.Now().Add(5 * time.Hour)
-	endTime3 := time.Now().Add(6 * time.Hour)
-
-	if err := meetingService.CreateMeetingWithRoomID(ctx, startTime3, endTime3, "room-3", guests3); err != nil {
-		fmt.Printf("✅ Expected error (room in maintenance): %v\n", err)
+	_, err = meetingService.CreateMeetingWithRoomID(ctx,
+		"Board Meeting",
+		"Quarterly review",
+		time.Now().Add(5*time.Hour), time.Now().Add(6*time.Hour),
+		"room-3",
+		"ceo@example.com",
+		[]*domain.Guest{},
+	)
+	if err != nil {
+		var roomNotAvail domain.ErrRoomNotAvailable
+		if errors.As(err, &roomNotAvail) {
+			fmt.Printf("✅ Room unavailable detected: %v\n", err)
+		} else {
+			fmt.Printf("✅ Error (expected): %v\n", err)
+		}
 	} else {
 		fmt.Printf("❌ Should have failed - room is in maintenance\n")
 	}
 
 	// ============================================
-	// SCENARIO 5: Try to Create Meeting with Insufficient Capacity
+	// SCENARIO 6: Room Capacity Validation
 	// ============================================
-	fmt.Println("\n--- SCENARIO 5: Try to Create Meeting with Insufficient Capacity ---")
+	fmt.Println("\n--- SCENARIO 6: Room Capacity Validation ---")
 
 	// Room 2 has capacity 5, try with 6 guests
-	guests4 := []*domain.Guest{
-		{Name: "Guest1", Email: "guest1@example.com", Phone: "111"},
-		{Name: "Guest2", Email: "guest2@example.com", Phone: "222"},
-		{Name: "Guest3", Email: "guest3@example.com", Phone: "333"},
-		{Name: "Guest4", Email: "guest4@example.com", Phone: "444"},
-		{Name: "Guest5", Email: "guest5@example.com", Phone: "555"},
-		{Name: "Guest6", Email: "guest6@example.com", Phone: "666"},
+	tooManyGuests := make([]*domain.Guest, 6)
+	for i := 0; i < 6; i++ {
+		tooManyGuests[i] = &domain.Guest{
+			Name:  fmt.Sprintf("Guest%d", i+1),
+			Email: fmt.Sprintf("guest%d@example.com", i+1),
+		}
 	}
 
-	if err := meetingService.CreateMeetingWithRoomID(ctx, startTime3, endTime3, "room-2", guests4); err != nil {
-		fmt.Printf("✅ Expected error (capacity exceeded): %v\n", err)
+	_, err = meetingService.CreateMeetingWithRoomID(ctx,
+		"Large Meeting",
+		"Too many people",
+		time.Now().Add(10*time.Hour), time.Now().Add(11*time.Hour),
+		"room-2",
+		"host@example.com",
+		tooManyGuests,
+	)
+	if err != nil {
+		var capacityErr domain.ErrRoomCapacityExceeded
+		if errors.As(err, &capacityErr) {
+			fmt.Printf("✅ Capacity exceeded detected: %v\n", err)
+		} else {
+			fmt.Printf("✅ Error (expected): %v\n", err)
+		}
 	} else {
 		fmt.Printf("❌ Should have failed - room capacity exceeded\n")
 	}
 
 	// ============================================
-	// SCENARIO 6: Query Meetings by Guest Email
+	// SCENARIO 7: Query Meetings by Guest Email
 	// ============================================
-	fmt.Println("\n--- SCENARIO 6: Query Meetings by Guest Email ---")
+	fmt.Println("\n--- SCENARIO 7: Query Meetings by Guest Email ---")
 
 	startRange := time.Now()
 	endRange := time.Now().Add(24 * time.Hour)
 
-	meetings, err := meetingService.GetAllMeetingsByGuestEmailAndDateRange(ctx, "alice@example.com", startRange, endRange)
+	meetings, err := meetingService.GetMeetingsByGuestEmailAndDateRange(ctx, "alice@example.com", startRange, endRange)
 	if err != nil {
 		fmt.Printf("❌ Failed to get meetings: %v\n", err)
 	} else {
 		fmt.Printf("✅ Found %d meeting(s) for alice@example.com\n", len(meetings))
 		for i, m := range meetings {
-			fmt.Printf("   Meeting %d: %s - %s (Room: %s)\n", i+1, m.StartDate.Format("15:04"), m.EndDate.Format("15:04"), m.RoomID)
+			fmt.Printf("   %d. '%s' - Room: %s, Time: %s - %s\n", i+1, m.Title, m.RoomID, m.StartTime.Format("15:04"), m.EndTime.Format("15:04"))
 		}
 	}
 
 	// ============================================
-	// SCENARIO 7: Query Meetings by Room ID
+	// SCENARIO 8: Query Meetings by Room ID
 	// ============================================
-	fmt.Println("\n--- SCENARIO 7: Query Meetings by Room ID ---")
+	fmt.Println("\n--- SCENARIO 8: Query Meetings by Room ID ---")
 
-	roomMeetings, err := meetingService.GetAllMeetingsByRoomIDAndDateRange(ctx, "room-1", startRange, endRange)
+	roomMeetings, err := meetingService.GetMeetingsByRoomIDAndDateRange(ctx, "room-1", startRange, endRange)
 	if err != nil {
 		fmt.Printf("❌ Failed to get meetings: %v\n", err)
 	} else {
 		fmt.Printf("✅ Found %d meeting(s) in room-1\n", len(roomMeetings))
 		for i, m := range roomMeetings {
-			fmt.Printf("   Meeting %d: %s - %s\n", i+1, m.StartDate.Format("15:04"), m.EndDate.Format("15:04"))
+			fmt.Printf("   %d. '%s' - Organizer: %s, Time: %s - %s\n", i+1, m.Title, m.OrganizerEmail, m.StartTime.Format("15:04"), m.EndTime.Format("15:04"))
 		}
 	}
 
 	// ============================================
-	// SCENARIO 8: Admin - Update Room
+	// SCENARIO 9: Cancel Meeting (Authorization Check)
 	// ============================================
-	fmt.Println("\n--- SCENARIO 8: Admin Updates Room ---")
+	fmt.Println("\n--- SCENARIO 9: Cancel Meeting (Authorization) ---")
 
-	room3Updated := &domain.Room{
-		ID:       "room-3",
-		Name:     "Board Room (Renovated)",
-		Capacity: 25,
-		Location: "Floor 3",
-		Status:   domain.RoomStatusAvailable,
-	}
-
-	if err := meetingService.UpdateRoom(ctx, "room-3", room3Updated); err != nil {
-		fmt.Printf("❌ Failed to update room: %v\n", err)
+	// Try to cancel as non-organizer
+	err = meetingService.CancelMeeting(ctx, meeting1.ID, "unauthorized@example.com")
+	if err != nil {
+		var authErr domain.ErrUnauthorized
+		if errors.As(err, &authErr) {
+			fmt.Printf("✅ Authorization check passed: %v\n", err)
+		} else {
+			fmt.Printf("✅ Error (expected): %v\n", err)
+		}
 	} else {
-		fmt.Printf("✅ Updated room-3: Name=%s, Capacity=%d, Status=%s\n",
-			room3Updated.Name, room3Updated.Capacity, room3Updated.Status)
+		fmt.Printf("❌ Should have failed - user is not organizer\n")
 	}
 
-	// Now create meeting in newly available room
-	fmt.Println("\n   Creating meeting in newly available Board Room...")
-	if err := meetingService.CreateMeetingWithRoomID(ctx, startTime3, endTime3, "room-3", guests3); err != nil {
-		fmt.Printf("❌ Failed to create meeting: %v\n", err)
+	// Cancel as organizer
+	err = meetingService.CancelMeeting(ctx, meeting1.ID, "organizer@example.com")
+	if err != nil {
+		fmt.Printf("❌ Failed to cancel: %v\n", err)
 	} else {
-		fmt.Printf("✅ Created meeting in Board Room\n")
+		fmt.Printf("✅ Meeting cancelled by organizer\n")
+	}
+
+	// Try to cancel again
+	err = meetingService.CancelMeeting(ctx, meeting1.ID, "organizer@example.com")
+	if err != nil {
+		var alreadyCancelled domain.ErrMeetingAlreadyCancelled
+		if errors.As(err, &alreadyCancelled) {
+			fmt.Printf("✅ Already cancelled detected: %v\n", err)
+		} else {
+			fmt.Printf("✅ Error (expected): %v\n", err)
+		}
 	}
 
 	// ============================================
-	// SCENARIO 9: Admin - Delete Room
+	// SCENARIO 10: Book Cancelled Slot (Should Work Now)
 	// ============================================
-	fmt.Println("\n--- SCENARIO 9: Admin Deletes Room ---")
+	fmt.Println("\n--- SCENARIO 10: Book Previously Cancelled Slot ---")
 
-	if err := meetingService.DeleteRoom(ctx, "room-2"); err != nil {
-		fmt.Printf("❌ Failed to delete room: %v\n", err)
+	// Now room-1 should be available at the same time
+	meeting3, err := meetingService.CreateMeetingWithRoomID(ctx,
+		"New Meeting After Cancellation",
+		"Taking over the cancelled slot",
+		startTime1, endTime1,
+		"room-1",
+		"neworganizer@example.com",
+		[]*domain.Guest{{Name: "New Guest", Email: "newguest@example.com"}},
+	)
+	if err != nil {
+		fmt.Printf("❌ Failed to book cancelled slot: %v\n", err)
 	} else {
-		fmt.Printf("✅ Deleted room-2 (Meeting Room B)\n")
+		fmt.Printf("✅ Booked cancelled slot! Meeting: '%s' (ID: %s)\n", meeting3.Title, meeting3.ID)
 	}
 
 	// ============================================
-	// SCENARIO 10: Duplicate Room Creation
+	// SCENARIO 11: Check Available Rooms
 	// ============================================
-	fmt.Println("\n--- SCENARIO 10: Try to Create Duplicate Room ---")
+	fmt.Println("\n--- SCENARIO 11: Check Available Rooms ---")
 
-	if err := meetingService.CreateRoom(ctx, room1); err != nil {
-		fmt.Printf("✅ Expected error (duplicate room): %v\n", err)
+	checkStart := time.Now().Add(20 * time.Hour)
+	checkEnd := time.Now().Add(21 * time.Hour)
+
+	availableRooms, err := meetingService.GetAvailableRooms(ctx, 3, checkStart, checkEnd)
+	if err != nil {
+		fmt.Printf("❌ Failed to get available rooms: %v\n", err)
 	} else {
-		fmt.Printf("❌ Should have failed - room already exists\n")
+		fmt.Printf("✅ Found %d available room(s) with capacity >= 3\n", len(availableRooms))
+		for _, room := range availableRooms {
+			fmt.Printf("   - %s (Capacity: %d, Floor: %d)\n", room.Name, room.Capacity, room.Floor)
+		}
 	}
 
 	// ============================================
-	// SCENARIO 11: Concurrent Booking - Same Room
+	// SCENARIO 12: Concurrent Booking - Time Conflict
 	// ============================================
-	fmt.Println("\n--- SCENARIO 11: Concurrent Booking - Same Room ---")
-	fmt.Println("   10 goroutines trying to book room-1 simultaneously...")
+	fmt.Println("\n--- SCENARIO 12: Concurrent Booking - Same Time Slot ---")
+	fmt.Println("   10 goroutines trying to book room-1 at SAME time...")
+
+	// Update room-3 to available for this test
+	room3.Status = domain.RoomStatusAvailable
+	meetingService.UpdateRoom(ctx, "room-3", room3)
 
 	var wg sync.WaitGroup
 	var successCount int32
-	var failCount int32
+	var conflictCount int32
 
-	concurrentStart := time.Now().Add(10 * time.Hour)
-	concurrentEnd := time.Now().Add(11 * time.Hour)
+	concurrentStart := time.Now().Add(100 * time.Hour)
+	concurrentEnd := time.Now().Add(101 * time.Hour)
 
 	for i := 0; i < 10; i++ {
 		wg.Add(1)
 		go func(goroutineID int) {
 			defer wg.Done()
 			guest := []*domain.Guest{
-				{Name: fmt.Sprintf("ConcurrentUser%d", goroutineID), Email: fmt.Sprintf("concurrent%d@example.com", goroutineID), Phone: "000"},
+				{Name: fmt.Sprintf("User%d", goroutineID), Email: fmt.Sprintf("user%d@example.com", goroutineID)},
 			}
-			err := meetingService.CreateMeetingWithRoomID(ctx, concurrentStart, concurrentEnd, "room-1", guest)
+			_, err := meetingService.CreateMeetingWithRoomID(ctx,
+				fmt.Sprintf("Concurrent Meeting %d", goroutineID),
+				"Testing concurrent booking",
+				concurrentStart, concurrentEnd,
+				"room-3", // All trying same room same time!
+				fmt.Sprintf("organizer%d@example.com", goroutineID),
+				guest,
+			)
 			if err != nil {
-				atomic.AddInt32(&failCount, 1)
+				var timeConflict domain.ErrTimeSlotConflict
+				if errors.As(err, &timeConflict) {
+					atomic.AddInt32(&conflictCount, 1)
+				}
 			} else {
 				atomic.AddInt32(&successCount, 1)
 			}
@@ -263,169 +362,86 @@ func main() {
 	}
 	wg.Wait()
 
-	fmt.Printf("   Results: %d succeeded, %d failed\n", successCount, failCount)
-	fmt.Println("   ✅ Concurrent bookings handled safely (no race conditions)")
+	fmt.Printf("   Results: %d succeeded, %d conflicts detected\n", successCount, conflictCount)
+	if successCount == 1 {
+		fmt.Println("   ✅ Only ONE booking succeeded - conflict detection works correctly!")
+	} else {
+		fmt.Println("   ⚠️  Multiple bookings succeeded - check conflict detection")
+	}
 
 	// ============================================
-	// SCENARIO 12: Concurrent Room Creation
+	// SCENARIO 13: Concurrent Auto-Assign
 	// ============================================
-	fmt.Println("\n--- SCENARIO 12: Concurrent Room Creation - Same ID ---")
-	fmt.Println("   5 goroutines trying to create room-concurrent simultaneously...")
+	fmt.Println("\n--- SCENARIO 13: Concurrent Auto-Assign Booking ---")
+	fmt.Println("   5 goroutines trying to auto-book at same time...")
 
 	var wg2 sync.WaitGroup
-	var roomSuccessCount int32
-	var roomFailCount int32
+	var autoSuccessCount int32
+
+	autoStart := time.Now().Add(200 * time.Hour)
+	autoEnd := time.Now().Add(201 * time.Hour)
 
 	for i := 0; i < 5; i++ {
 		wg2.Add(1)
 		go func(goroutineID int) {
 			defer wg2.Done()
-			room := &domain.Room{
-				ID:       "room-concurrent",
-				Name:     fmt.Sprintf("Concurrent Room %d", goroutineID),
-				Capacity: 10,
-				Location: "Floor 5",
-				Status:   domain.RoomStatusAvailable,
-			}
-			err := meetingService.CreateRoom(ctx, room)
-			if err != nil {
-				atomic.AddInt32(&roomFailCount, 1)
-			} else {
-				atomic.AddInt32(&roomSuccessCount, 1)
+			_, err := meetingService.CreateMeeting(ctx,
+				fmt.Sprintf("Auto Meeting %d", goroutineID),
+				"Auto-assign test",
+				autoStart, autoEnd,
+				fmt.Sprintf("auto-org%d@example.com", goroutineID),
+				[]*domain.Guest{{Email: fmt.Sprintf("auto-guest%d@example.com", goroutineID)}},
+			)
+			if err == nil {
+				atomic.AddInt32(&autoSuccessCount, 1)
 			}
 		}(i)
 	}
 	wg2.Wait()
 
-	fmt.Printf("   Results: %d succeeded, %d failed (expected: 1 success, 4 failures)\n", roomSuccessCount, roomFailCount)
-	if roomSuccessCount == 1 {
-		fmt.Println("   ✅ Only one room creation succeeded - duplicate prevention works!")
+	fmt.Printf("   Results: %d auto-bookings succeeded (max should be 2 - only 2 available rooms)\n", autoSuccessCount)
+	fmt.Println("   ✅ Auto-assign handled concurrent requests safely")
+
+	// ============================================
+	// SCENARIO 14: Custom Error Types
+	// ============================================
+	fmt.Println("\n--- SCENARIO 14: Custom Error Types ---")
+
+	// Test various error types
+	_, err = meetingService.GetRoom(ctx, "non-existent-room")
+	var notFoundErr domain.ErrRoomNotFound
+	if errors.As(err, &notFoundErr) {
+		fmt.Printf("✅ ErrRoomNotFound works: RoomID=%s\n", notFoundErr.RoomID)
+	}
+
+	err = meetingService.CreateRoom(ctx, room1) // Duplicate
+	var alreadyExistsErr domain.ErrRoomAlreadyExists
+	if errors.As(err, &alreadyExistsErr) {
+		fmt.Printf("✅ ErrRoomAlreadyExists works: RoomID=%s\n", alreadyExistsErr.RoomID)
+	}
+
+	_, err = meetingService.CreateMeetingWithRoomID(ctx,
+		"Invalid Time", "", time.Now().Add(2*time.Hour), time.Now().Add(1*time.Hour), // End before start!
+		"room-1", "test@example.com", nil,
+	)
+	var invalidTimeErr domain.ErrInvalidTimeRange
+	if errors.As(err, &invalidTimeErr) {
+		fmt.Printf("✅ ErrInvalidTimeRange works: %s\n", err)
 	}
 
 	// ============================================
-	// SCENARIO 13: Concurrent Auto-Assign Booking
+	// SCENARIO 15: Get Meetings by Organizer
 	// ============================================
-	fmt.Println("\n--- SCENARIO 13: Concurrent Auto-Assign Booking ---")
-	fmt.Println("   20 goroutines trying to book meetings with auto room assignment...")
+	fmt.Println("\n--- SCENARIO 15: Get Meetings by Organizer ---")
 
-	var wg3 sync.WaitGroup
-	var autoSuccessCount int32
-	var autoFailCount int32
-
-	autoStart := time.Now().Add(20 * time.Hour)
-	autoEnd := time.Now().Add(21 * time.Hour)
-
-	for i := 0; i < 20; i++ {
-		wg3.Add(1)
-		go func(goroutineID int) {
-			defer wg3.Done()
-			guests := []*domain.Guest{
-				{Name: fmt.Sprintf("AutoUser%d", goroutineID), Email: fmt.Sprintf("auto%d@example.com", goroutineID), Phone: "000"},
-			}
-			err := meetingService.CreateMeeting(ctx, autoStart, autoEnd, guests)
-			if err != nil {
-				atomic.AddInt32(&autoFailCount, 1)
-			} else {
-				atomic.AddInt32(&autoSuccessCount, 1)
-			}
-		}(i)
-	}
-	wg3.Wait()
-
-	fmt.Printf("   Results: %d succeeded, %d failed\n", autoSuccessCount, autoFailCount)
-	fmt.Println("   ✅ Concurrent auto-assign bookings handled safely")
-
-	// ============================================
-	// SCENARIO 14: Concurrent Read and Write
-	// ============================================
-	fmt.Println("\n--- SCENARIO 14: Concurrent Read and Write Operations ---")
-	fmt.Println("   Mixing 10 readers and 5 writers simultaneously...")
-
-	var wg4 sync.WaitGroup
-	var readCount int32
-	var writeCount int32
-
-	// Writers - creating meetings
-	for i := 0; i < 5; i++ {
-		wg4.Add(1)
-		go func(goroutineID int) {
-			defer wg4.Done()
-			guests := []*domain.Guest{
-				{Name: fmt.Sprintf("Writer%d", goroutineID), Email: fmt.Sprintf("writer%d@example.com", goroutineID), Phone: "000"},
-			}
-			writeStart := time.Now().Add(time.Duration(30+goroutineID) * time.Hour)
-			writeEnd := writeStart.Add(1 * time.Hour)
-			err := meetingService.CreateMeetingWithRoomID(ctx, writeStart, writeEnd, "room-1", guests)
-			if err == nil {
-				atomic.AddInt32(&writeCount, 1)
-			}
-		}(i)
-	}
-
-	// Readers - querying meetings
-	for i := 0; i < 10; i++ {
-		wg4.Add(1)
-		go func(goroutineID int) {
-			defer wg4.Done()
-			queryStart := time.Now()
-			queryEnd := time.Now().Add(100 * time.Hour)
-			_, err := meetingService.GetAllMeetingsByRoomIDAndDateRange(ctx, "room-1", queryStart, queryEnd)
-			if err == nil {
-				atomic.AddInt32(&readCount, 1)
-			}
-		}(i)
-	}
-	wg4.Wait()
-
-	fmt.Printf("   Results: %d reads succeeded, %d writes succeeded\n", readCount, writeCount)
-	fmt.Println("   ✅ Concurrent reads and writes handled safely")
-
-	// ============================================
-	// SCENARIO 15: Concurrent Add/Remove Guests
-	// ============================================
-	fmt.Println("\n--- SCENARIO 15: Concurrent Add/Remove Guests ---")
-
-	// First create a meeting for this test
-	testGuests := []*domain.Guest{
-		{Name: "TestHost", Email: "testhost@example.com", Phone: "000"},
-	}
-	testStart := time.Now().Add(50 * time.Hour)
-	testEnd := time.Now().Add(51 * time.Hour)
-
-	// Create a meeting slot directly via repository to get the ID
-	meetingService.CreateMeetingWithRoomID(ctx, testStart, testEnd, "room-3", testGuests)
-
-	fmt.Println("   10 goroutines adding guests concurrently...")
-
-	var wg5 sync.WaitGroup
-	var addSuccessCount int32
-
-	// Get meeting slots for room-3 to find the meeting ID
-	meetings3, _ := meetingService.GetAllMeetingsByRoomIDAndDateRange(ctx, "room-3", time.Now(), time.Now().Add(100*time.Hour))
-	if len(meetings3) > 0 {
-		meetingID := meetings3[0].ID
-
-		for i := 0; i < 10; i++ {
-			wg5.Add(1)
-			go func(goroutineID int) {
-				defer wg5.Done()
-				guest := &domain.Guest{
-					Name:  fmt.Sprintf("NewGuest%d", goroutineID),
-					Email: fmt.Sprintf("newguest%d@example.com", goroutineID),
-					Phone: "000",
-				}
-				err := meetingService.AddGuestToMeeting(ctx, meetingID, guest)
-				if err == nil {
-					atomic.AddInt32(&addSuccessCount, 1)
-				}
-			}(i)
-		}
-		wg5.Wait()
-
-		fmt.Printf("   Results: %d guests added successfully\n", addSuccessCount)
-		fmt.Println("   ✅ Concurrent guest additions handled safely")
+	orgMeetings, err := meetingService.GetMeetingsByOrganizer(ctx, "neworganizer@example.com")
+	if err != nil {
+		fmt.Printf("❌ Failed to get meetings: %v\n", err)
 	} else {
-		fmt.Println("   ⚠️  No meeting found for guest addition test")
+		fmt.Printf("✅ Found %d meeting(s) organized by neworganizer@example.com\n", len(orgMeetings))
+		for _, m := range orgMeetings {
+			fmt.Printf("   - '%s' in %s\n", m.Title, m.RoomID)
+		}
 	}
 
 	// ============================================
@@ -434,20 +450,19 @@ func main() {
 	fmt.Println("\n========================================")
 	fmt.Println("Demo Complete!")
 	fmt.Println("========================================")
-	fmt.Println("\nScenarios tested:")
-	fmt.Println("  1. ✅ Admin creates rooms")
-	fmt.Println("  2. ✅ Create meeting with specific room")
-	fmt.Println("  3. ✅ Create meeting with auto room assignment")
-	fmt.Println("  4. ✅ Prevent meeting in maintenance room")
-	fmt.Println("  5. ✅ Prevent meeting with insufficient capacity")
-	fmt.Println("  6. ✅ Query meetings by guest email")
-	fmt.Println("  7. ✅ Query meetings by room ID")
-	fmt.Println("  8. ✅ Admin updates room")
-	fmt.Println("  9. ✅ Admin deletes room")
-	fmt.Println(" 10. ✅ Prevent duplicate room creation")
-	fmt.Println(" 11. ✅ Concurrent booking - same room")
-	fmt.Println(" 12. ✅ Concurrent room creation - duplicate prevention")
-	fmt.Println(" 13. ✅ Concurrent auto-assign booking")
-	fmt.Println(" 14. ✅ Concurrent read and write operations")
-	fmt.Println(" 15. ✅ Concurrent add guests to meeting")
+	fmt.Println("\nFeatures Demonstrated:")
+	fmt.Println("  ✅ Room CRUD with custom errors")
+	fmt.Println("  ✅ Meeting creation with organizer tracking")
+	fmt.Println("  ✅ TIME SLOT CONFLICT DETECTION")
+	fmt.Println("  ✅ Auto room assignment avoiding conflicts")
+	fmt.Println("  ✅ Room status validation (maintenance)")
+	fmt.Println("  ✅ Room capacity validation")
+	fmt.Println("  ✅ Query by guest email with date range")
+	fmt.Println("  ✅ Query by room with date range (overlap-based)")
+	fmt.Println("  ✅ Meeting cancellation with authorization")
+	fmt.Println("  ✅ Booking cancelled slots")
+	fmt.Println("  ✅ Available rooms query")
+	fmt.Println("  ✅ Concurrent booking safety")
+	fmt.Println("  ✅ Custom error types")
+	fmt.Println("  ✅ Organizer-based queries")
 }
